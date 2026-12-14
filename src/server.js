@@ -15,6 +15,7 @@ import { narrative, anonymize } from './ai.js';
 import { excelReport, pdfReport } from './reports.js';
 import * as ING from './ingest.js';
 import { seedDemo } from './demo.js';
+import * as GD from './gdrive.js';
 import { HttpError } from './util.js';
 
 ensureAdmin();
@@ -146,6 +147,13 @@ app.delete('/api/admin/uploads/:id', D, (req, res) => {
   audit(req.user.id, 'upload_deleted', { id: req.params.id });
   res.json({ ok: n > 0 });
 });
+// Sincronización con Google Drive
+app.get('/api/admin/gdrive', D, (req, res) => {
+  const sa = GD.serviceAccount();
+  res.json({ config: GD.getConfig(), state: GD.getState(), running: GD.isRunning(), intervals: GD.INTERVALS, serviceAccountEmail: sa ? sa.client_email : null });
+});
+app.put('/api/admin/gdrive', D, wrap((req, res) => res.json(GD.saveConfig(req.body || {}, req.user.id))));
+app.post('/api/admin/gdrive/sync', D, wrap(async (req, res) => res.json(await GD.syncNow({ force: req.body?.force === true, userId: req.user.id, trigger: 'manual' }))));
 app.post('/api/admin/demo', D, (req, res) => { const n = seedDemo(); audit(req.user.id, 'demo_seed', { n }); res.json({ n }); });
 app.delete('/api/admin/demo', D, (req, res) => { ING.purgeDemoData(); audit(req.user.id, 'demo_purge'); res.json({ ok: true }); });
 
@@ -245,3 +253,4 @@ app.use((err, req, res, next) => {
 });
 
 app.listen(config.port, () => console.log(`Rosselot Dashboard escuchando en http://localhost:${config.port}`));
+GD.startScheduler();

@@ -3,6 +3,7 @@ import { can, refreshOptions } from '../app.js';
 
 const TABS = [
   ['carga', 'Carga de datos', 'manage:data'],
+  ['drive', 'Google Drive', 'manage:data'],
   ['historial', 'Historial de cargas', 'manage:data'],
   ['estados', 'Clasificación de estados', 'manage:targets'],
   ['sucursales', 'Sucursales', 'manage:targets'],
@@ -18,7 +19,7 @@ export async function render(el, { sub }) {
   const tabs = TABS.filter(([, , p]) => can(p));
   const tab = tabs.find(([k]) => k === sub) ? sub : tabs[0][0];
   el.innerHTML = `<nav class="tabs">${tabs.map(([k, l]) => `<a href="#/admin/${k}" class="${k === tab ? 'on' : ''}">${l}</a>`).join('')}</nav><div id="tab"></div>`;
-  await ({ carga, historial, estados, sucursales, metas, usuarios, auditoria })[tab](el.querySelector('#tab'));
+  await ({ carga, drive, historial, estados, sucursales, metas, usuarios, auditoria })[tab](el.querySelector('#tab'));
 }
 
 // ---------------- Carga de datos (asistente) ----------------
@@ -123,6 +124,57 @@ async function carga(el) {
     el.querySelector('#again').addEventListener('click', step1);
   };
   step1();
+}
+
+// ---------------- Google Drive (sincronización automática) ----------------
+const IV_LABEL = { 15: 'Cada 15 minutos', 30: 'Cada 30 minutos', 60: 'Cada hora', 180: 'Cada 3 horas', 360: 'Cada 6 horas', 720: 'Cada 12 horas', 1440: 'Una vez al día' };
+const fmtTs = (iso) => (iso ? new Date(iso).toLocaleString('es-CL') : '—');
+async function drive(el) {
+  el = fresh(el);
+  const d = await api('/api/admin/gdrive');
+  const { config: c, state: s } = d;
+  const status = d.running ? '<span class="badge warn">Sincronizando…</span>'
+    : s.status === 'ok' ? '<span class="badge ok">Actualizado</span>'
+    : s.status === 'sin_cambios' ? '<span class="badge ok">Sin cambios</span>'
+    : s.status === 'error' ? '<span class="badge bad">Error</span>' : '<span class="badge">Sin sincronizar</span>';
+  const r = s.lastResult;
+  el.innerHTML = `<div class="card"><div class="card-head"><div><h2>Sincronización con Google Drive</h2>
+      <p class="card-sub">El dashboard descarga la planilla desde Google Drive y la importa sola cuando cambia, con el mismo mapeo de columnas y la misma clasificación de estados de la última carga manual. Los leads ya cargados se actualizan, no se duplican.</p></div></div>
+    <form id="gf" class="form-grid mt">
+      <label style="grid-column:1/-1">Enlace de la planilla (Google Sheets o Excel en Drive)<input type="text" inputmode="url" autocomplete="off" name="url" value="${esc(c.url)}" placeholder="https://docs.google.com/spreadsheets/d/…"></label>
+      <label>Frecuencia<select name="intervalMin">${d.intervals.map((m) => `<option value="${m}" ${m === c.intervalMin ? 'selected' : ''}>${IV_LABEL[m] || `${m} min`}</option>`).join('')}</select></label>
+      <label class="inline"><input type="checkbox" name="enabled" ${c.enabled ? 'checked' : ''}> Sincronización automática activa</label>
+      <button class="btn btn-primary">Guardar</button></form>
+    <div class="note">${d.serviceAccountEmail
+      ? `<strong>Acceso privado configurado.</strong> Comparte la planilla en Google Drive (botón Compartir, permiso <em>Lector</em>) con <code>${esc(d.serviceAccountEmail)}</code>. La planilla no necesita ser pública.`
+      : `<strong>Sin cuenta de servicio de Google.</strong> Solo se pueden leer planillas compartidas como <em>"Cualquier persona con el enlace puede ver"</em>, lo que expone los datos de clientes a quien tenga el enlace. Para mantenerla privada, configura <code>GOOGLE_SERVICE_ACCOUNT_JSON</code> en Render (ver README).`}</div></div>
+  <div class="card mt"><div class="card-head"><div><h2>Estado</h2></div>
+      <div style="display:flex;gap:8px"><button class="btn btn-secondary btn-sm" id="now" ${c.fileId ? '' : 'disabled'}>Sincronizar ahora</button></div></div>
+    <div class="stat-row"><div><span class="muted small">Estado</span><b>${status}</b></div>
+      <div><span class="muted small">Última revisión</span><b>${fmtTs(s.lastCheck)}</b></div>
+      <div><span class="muted small">Última importación</span><b>${fmtTs(s.lastSync)}</b></div></div>
+    ${s.fileName ? `<p class="muted small">Archivo: ${esc(s.fileName)}${s.modifiedTime ? ` · modificado en Drive el ${fmtTs(s.modifiedTime)}` : ''}</p>` : ''}
+    ${r ? `<p class="muted small">Última importación: ${fmtN(r.imported)} registros procesados, ${fmtN(r.inserted)} nuevos, ${fmtN(r.updated)} actualizados.</p>` : ''}
+    ${r?.nuevos?.length ? `<p class="form-error">Estados nuevos clasificados automáticamente: ${esc(r.nuevos.join('; '))}. Revísalos en <a href="#/admin/estados">Clasificación de estados</a>.</p>` : ''}
+    ${s.status === 'error' ? `<p class="form-error">${esc(s.error)}</p>` : ''}
+    <p class="note">Antes de activar la sincronización, haz al menos una carga manual de la planilla para definir el mapeo de columnas. Si la planilla trae estados nuevos que no se pueden clasificar solos, la sincronización se detiene y lo avisa aquí.</p></div>`;
+  el.querySelector('#gf').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    try {
+      await api('/api/admin/gdrive', { method: 'PUT', body: { url: f.url.value.trim(), intervalMin: Number(f.intervalMin.value), enabled: f.enabled.checked } });
+      toast('Configuración guardada.'); drive(el);
+    } catch (ex) { toast(ex.message, true); }
+  });
+  el.querySelector('#now').addEventListener('click', async (e) => {
+    e.target.disabled = true; e.target.textContent = 'Sincronizando…';
+    try {
+      const res = await api('/api/admin/gdrive/sync', { method: 'POST', body: {} });
+      toast(res.changed ? `Planilla importada: ${fmtN(res.inserted)} nuevos, ${fmtN(res.updated)} actualizados.` : 'La planilla no tiene cambios desde la última importación.');
+      if (res.changed) await refreshOptions();
+    } catch (ex) { toast(ex.message, true); }
+    drive(el);
+  });
 }
 
 async function historial(el) {

@@ -12,7 +12,7 @@ Aplicación web privada para monitorear la gestión de leads y la contactabilida
 | Alertas | Basadas en umbrales configurables: baja contactabilidad, cobertura, efectividad, pendientes, metas, variaciones |
 | Análisis inteligente | Respuestas a las 6 preguntas de gestión, cada una con su evidencia numérica. Opcional: redacción ejecutiva con Claude |
 | Informes | PDF y Excel con los filtros activos |
-| Administración | Carga de Excel guiada, historial, clasificación de estados, homologación de sucursales, metas y umbrales, usuarios, auditoría |
+| Administración | Carga de Excel guiada, sincronización automática con Google Drive, historial, clasificación de estados, homologación de sucursales, metas y umbrales, usuarios, auditoría |
 
 Los filtros globales son período, rango de fechas, sucursal, ejecutivo, campaña y estado. Todas las vistas se recalculan al cambiarlos.
 
@@ -50,6 +50,28 @@ Todo se puede cambiar en *Administración → Clasificación de estados*. Al cam
 - **Muestra mínima** (por defecto 30 gestiones) para comparar y rankear.
 - **Metas**: siempre se rotulan como metas. Hoy no hay ninguna definida, así que el cumplimiento aparece como "Sin meta definida".
 - Los cálculos hipotéticos (p. ej. "contactos adicionales si alcanzara el promedio") se rotulan como tales.
+
+## Sincronización automática con Google Drive
+
+En *Administración → Google Drive* se indica el enlace de la planilla (Google Sheets, o un Excel guardado en Drive) y cada cuánto revisarla (de cada 15 minutos a una vez al día). El servidor la descarga y, **solo si su contenido cambió**, la importa con el mismo mapeo de columnas de la última carga manual. Los leads existentes se actualizan y no se duplican. El botón *Sincronizar ahora* fuerza una revisión.
+
+- Haz **una carga manual** antes de activarla: así queda definido el mapeo de columnas y la clasificación de estados.
+- Las hojas nuevas con la misma estructura que una ya importada se incluyen solas. Las hojas auxiliares (p. ej. `Lista`) se siguen excluyendo.
+- Un estado nunca visto se clasifica con la sugerencia por palabras clave y queda avisado en la pestaña. Si no hay sugerencia, la sincronización se detiene y lo indica, sin importar nada, hasta que se clasifique con una carga manual.
+- Cada importación automática aparece en *Historial de cargas* como `Google Drive · <nombre>` y en la auditoría.
+
+### Acceso privado (recomendado): cuenta de servicio de Google
+
+1. En [console.cloud.google.com](https://console.cloud.google.com) crea un proyecto (o usa uno existente) y habilita la **Google Drive API** (*APIs y servicios → Biblioteca*).
+2. En *IAM y administración → Cuentas de servicio*, crea una cuenta (sin roles). En su pestaña *Claves*, elige *Agregar clave → JSON* y descarga el archivo.
+3. En Render, en *Environment* del servicio, crea la variable secreta `GOOGLE_SERVICE_ACCOUNT_JSON` y pega **todo el contenido** del JSON. Guarda: Render vuelve a desplegar.
+4. En Google Drive, comparte la planilla con el correo de la cuenta de servicio (`…@….iam.gserviceaccount.com`, aparece en la pestaña *Google Drive* del dashboard) con permiso **Lector**.
+
+La planilla sigue siendo privada y el dashboard solo puede leer los archivos que se compartan con esa cuenta.
+
+### Sin cuenta de servicio
+
+Funciona si la planilla está compartida como *"Cualquier persona con el enlace puede ver"*. No se recomienda: cualquiera que tenga el enlace ve los datos de los clientes.
 
 ## Definiciones de indicadores
 
@@ -126,6 +148,7 @@ src/
   server.js     Rutas HTTP, permisos, archivos estáticos
   auth.js       Sesiones, contraseñas, roles y permisos
   db.js         Esquema SQLite, configuración, umbrales
+  gdrive.js     Sincronización programada con Google Drive / Google Sheets
   ingest.js     Lectura de Excel, detección de estructuras, mapeo, clasificación, deduplicación
   metrics.js    Indicadores, desgloses, series, tabla dinámica
   analysis.js   Alertas, calidad de datos, respuestas a preguntas de gestión
